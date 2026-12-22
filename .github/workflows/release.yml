@@ -1,0 +1,122 @@
+name: Launcher releases
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/release.yml]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (blank verifies most recent public release)
+        required: false
+        type: string
+      mode:
+        description: Prepare adds checksums to a draft. Publish requires a prepared draft.
+        type: choice
+        options: [verify, prepare, publish]
+        default: verify
+        required: true
+
+permissions:
+  contents: write
+concurrency:
+  group: launcher-releases
+  cancel-in-progress: false
+jobs:
+  launchers:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Check signed Quest APK and experimental Steam Frame update
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+          MODE: ${{ inputs.mode || 'verify' }}
+        shell: python
+        run: |
+          import hashlib, json, os, re, subprocess, zipfile
+          from pathlib import Path
+          def require(ok, message):
+              if not ok:
+                  raise SystemExit(message)
+          def run(*args):
+              return subprocess.check_output(args, text=True)
+          base = 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/releases'
+          def api(path, *args):
+              return json.loads(run('gh', 'api', path, *args))
+          tag, mode = os.environ['TAG'], os.environ['MODE']
+          require(mode in ('verify','prepare','publish'), 'Invalid mode')
+          require(tag or mode == 'verify', 'Select an explicit draft tag')
+          releases = api(base + '?per_page=100')
+          matches = [r for r in releases if (r['tag_name']==tag if tag else not r['draft'])]
+          require(matches and (not tag or len(matches)==1), 'Missing or ambiguous release')
+          release = matches[0]
+          endpoint = base + '/' + str(release['id'])
+          draft = release['draft']
+          require(mode == 'verify' or draft, 'Published releases are read-only')
+          require(not draft or release['target_commitish']=='main', 'Target main')
+          for field in ('name','body'):
+              require(re.search(r'Steam Frame[^\n]{0,25}Experimental', release[field] or '', re.I),
+                      'Include Steam Frame (Experimental) in title and notes')
+          assets = {a['name']:a for a in release['assets']}
+          def pick(pattern):
+              names = [n for n in assets if re.fullmatch(pattern,n)]
+              require(len(names)==1, 'Expected one file matching '+pattern)
+              return names[0]
+          apk = pick(r'FireRed-[\w.-]+-Quest-Launcher[\w.-]*\.apk')
+          frame = pick(r'FRLG-Frame-3330-Launcher[\w.-]*-Experimental\.zip')
+          sums = 'SHA256SUMS.txt'
+          require(set(assets) <= {apk,frame,sums}, 'Unexpected attachment')
+          def download(name):
+              asset = assets[name]
+              with open(name,'xb') as out:
+                  subprocess.run(['gh','api',base+'/assets/'+str(asset['id']),'-H',
+                                  'Accept: application/octet-stream'],stdout=out,check=True)
+              with open(name,'rb') as src:
+                  digest = hashlib.file_digest(src,'sha256').hexdigest()
+              require('sha256:'+digest==asset['digest'], 'GitHub digest mismatch')
+              return digest
+          checks = [download(n)+'  '+n for n in (apk,frame)]
+          sdk = Path(os.environ['ANDROID_HOME'])/'build-tools'
+          tools = sorted(p.parent for p in sdk.glob('*/apksigner'))[-1]
+          cert = run(tools/'apksigner','verify','--print-certs',apk)
+          require(re.findall(r'certificate SHA-256 digest: (\w+)', cert)==
+                  ['253a30fbc7131d0970800a800a5d77fc49cbc00c8b5e4e9e5dc259854b1c4075'],
+                  'Unexpected Quest signing certificate')
+          pkg = run(tools/'aapt','dump','badging',apk).splitlines()[0]
+          build = apk.split('-Quest-')[0].split('-')[-1]
+          require(build.isdigit() and "name='com.theboisclub.pokemonred.gen3lab'" in pkg
+                  and "versionCode='"+build+"'" in pkg, 'Wrong Quest package or build')
+          print('Quest verified',build)
+          with zipfile.ZipFile(frame) as z:
+              names = z.namelist()
+              root = names[0].split('/')[0]
+              require(re.fullmatch(r'Launcher[A-Za-z0-9.-]*',root) and len(set(names))==len(names)
+                      and all(n.startswith(root+'/') and '..' not in n.split('/') and '\\' not in n
+                              for n in names), 'Invalid ZIP paths')
+              require(sum(i.file_size for i in z.infolist()) < 100*1024**2, 'Expected a small update')
+              require(z.testzip() is None, 'ZIP CRC failed')
+              compile(z.read(root+'/update.py'),'update.py','exec')
+              plan = json.loads(z.read(root+'/plan.json'))
+              require(plan['required']['game/official.dat'] ==
+                      'e408a20201ccd2dd39c773b9c6e6e55fc3616031ec9989c160bd0881b3134d8a',
+                      'Wrong Frame base kit')
+          print('Steam Frame (Experimental) verified',root)
+          if sums in assets:
+              download(sums)
+              require(sorted(Path(sums).read_text().splitlines())==sorted(checks), 'Stale checksums')
+          else:
+              require(mode=='prepare', 'Prepare draft checksums first')
+              Path(sums).write_text('\n'.join(checks)+'\n')
+              uploaded = api(release['upload_url'].split('{')[0]+'?name='+sums,
+                             '-H','Content-Type: text/plain','--input',sums)
+              require(uploaded['digest']=='sha256:'+hashlib.sha256(Path(sums).read_bytes()).hexdigest(),
+                      'Checksum upload mismatch')
+          if mode=='publish':
+              fresh = api(endpoint)
+              for key in ('draft','name','body','tag_name','target_commitish','assets'):
+                  require(fresh[key]==release[key], 'Draft changed during verification')
+              release = api(endpoint,'-X','PATCH','-F','draft=false','-F','prerelease=true')
+              require(not release['draft'] and release['prerelease'], 'Publication failed')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
+              print('### Quest and Steam Frame (Experimental) · '+mode, *checks, sep='\n\n', file=out)
