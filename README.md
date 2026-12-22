@@ -9,7 +9,7 @@ Play FireRed and LeafGreen in standalone VR. Import your own game file, choose a
 | Headset | Download | Test status |
 | --- | --- | --- |
 | Meta Quest | `FireRed-0.9.1-3368-Quest-Launcher-RC2.apk` | Launcher test passed on Quest 3 |
-| Steam Frame **(Experimental)** | `FRLG-Frame-3330-Launcher-RC2.zip` | Requires the original Steam Frame 3330 tester kit. Headset testing pending |
+| Steam Frame **(Experimental)** | `FRLG-Frame-3330-Launcher-RC2.1-Experimental.zip` | Requires the original Steam Frame 3330 tester kit. Headset testing pending |
 
 Use your own supported ROM. Back up your saves before updating. Download `SHA256SUMS.txt` from the same release to verify the package. GitHub’s automatic source archives contain repository files and cannot be installed on a headset.
 
@@ -28,12 +28,12 @@ This is a launcher update for the original **3330** kit. It keeps the existing g
 
 ### Install or update
 
-1. Close the game. If you installed RC1, run that version’s `update.py --restore` first. Keep the old update folder until restoration succeeds.
-2. Extract the new ZIP so `LauncherRC2` sits beside `PLAY.sh`.
+1. Close the game. If you installed RC1 or RC2, run that version’s `update.py --restore` first. Keep the old update folder until restoration succeeds.
+2. Extract the new ZIP so `LauncherRC21` sits beside `PLAY.sh`.
 3. Open a terminal in the folder containing `PLAY.sh` and verify the kit.
 
 ```sh
-python3 LauncherRC2/update.py --check
+python3 LauncherRC21/update.py --check
 ```
 
 If verification fails, stop. Check that you have the complete, unmodified 3330 kit. Leave your profile and saves in place.
@@ -41,17 +41,17 @@ If verification fails, stop. Check that you have the complete, unmodified 3330 k
 4. After verification succeeds, apply the update.
 
 ```sh
-python3 LauncherRC2/update.py
+python3 LauncherRC21/update.py
 ```
 
-5. Launch from the existing Steam entry. If the dashboard stays open, select **Resume**. Look for **Launcher RC2**. The current experimental package may still show a second arrow alongside the controller ray.
+5. Launch from the existing Steam entry. If the dashboard stays open, select **Resume**. Look for **Launcher RC2.1**. Aim at the panel to see the controller ray and dot. When navigating with the stick alone, a small dot marks the selection point.
 
 ### Restore the original launcher
 
 Close the game and run this command from the folder containing `PLAY.sh`.
 
 ```sh
-python3 LauncherRC2/update.py --restore
+python3 LauncherRC21/update.py --restore
 ```
 
 ## Troubleshooting
