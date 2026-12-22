@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="assets/G1R-Deluxe-VR-Unplugged.png" alt="G1R Deluxe VR Unplugged" width="540">
+</p>
+
 # G1R VR Unplugged
 
 Play FireRed and LeafGreen in standalone VR. Import your own game file, choose a save and launch from inside the headset. Once installed, the Quest app runs without a gaming PC.
