@@ -1,4 +1,4 @@
-name: Launcher releases
+name: Launcher safety checks
 on:
   push:
     branches: [main]
@@ -6,32 +6,21 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release tag (blank verifies most recent public release)
-        required: false
+        description: Exact draft tag to inspect (blank runs rejection tests only)
         type: string
-      mode:
-        description: Prepare adds checksums to a draft. Publish requires a prepared draft.
-        type: choice
-        options: [verify, prepare, publish]
-        default: verify
-        required: true
-
+        required: false
 permissions:
-  contents: write
-concurrency:
-  group: launcher-releases
-  cancel-in-progress: false
+  contents: read
 jobs:
-  launchers:
+  inspect:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Check signed Quest APK and experimental Steam Frame update
+      - name: Check allowlist and optionally inspect a draft without publishing
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
-          MODE: ${{ inputs.mode || 'verify' }}
         shell: python
         run: |
           import hashlib, json, os, re, subprocess, zipfile
@@ -44,20 +33,37 @@ jobs:
           base = 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/releases'
           def api(path, *args):
               return json.loads(run('gh', 'api', path, *args))
-          tag, mode = os.environ['TAG'], os.environ['MODE']
-          require(mode in ('verify','prepare','publish'), 'Invalid mode')
-          require(tag or mode == 'verify', 'Select an explicit draft tag')
+          def approved_pair(assets,apk,frame):
+              approved = {'FireRed-0.9.1-3373-Quest-Launcher-Clean.apk': 'c14c315f870fbf4a9a66e4c95f62ddead160e1749968b0bde914c0cc4b17be54', 'FRLG-Frame-3330-Launcher-RC2.1-Experimental.zip': '510ec2d9403d34b65cf769b7d7dd12fec74f169d40072442e86602d7a089eb62'}
+              require(set(approved)=={apk,frame}, 'Unapproved launcher build')
+              for name,h in approved.items():
+                  require(assets[name]['digest']=='sha256:'+h,'Unapproved package bytes')
+          def expect_denied(checker,*args):
+              try: checker(*args)
+              except SystemExit: return
+              raise RuntimeError('Unsafe candidate accepted')
+          apk,frame='FireRed-0.9.1-3373-Quest-Launcher-Clean.apk','FRLG-Frame-3330-Launcher-RC2.1-Experimental.zip'
+          def sample(h):
+              return {apk:{'digest':'sha256:'+h},frame:{'digest':'sha256:'+'510ec2d9403d34b65cf769b7d7dd12fec74f169d40072442e86602d7a089eb62'}}
+          approved_pair(sample('c14c315f870fbf4a9a66e4c95f62ddead160e1749968b0bde914c0cc4b17be54'),apk,frame)
+          for blocked in ['4a88da70c2532305f5b85270b07b15199ee26f4f47ed01bbef8dc6336c6f4520','520590f590f6621e8302f6168ade6a1b4fb5be966f4d26fdb93ef3af76a054fc','0'*64]:
+              expect_denied(approved_pair,sample(blocked),apk,frame)
+          expect_denied(approved_pair,{},'different.apk',frame)
+          print('Allowlist self-tests passed. This workflow cannot upload or publish.')
+          tag=os.environ.get('TAG','').strip()
+          if not tag: raise SystemExit(0)
           releases = api(base + '?per_page=100')
           matches = [r for r in releases if (r['tag_name']==tag if tag else not r['draft'])]
           require(matches and (not tag or len(matches)==1), 'Missing or ambiguous release')
           release = matches[0]
           endpoint = base + '/' + str(release['id'])
           draft = release['draft']
-          require(mode == 'verify' or draft, 'Published releases are read-only')
+          require(draft and release['id']!=493531013,'Only new drafts can be checked')
           require(not draft or release['target_commitish']=='main', 'Target main')
           for field in ('name','body'):
               require(re.search(r'Steam Frame[^\n]{0,25}Experimental', release[field] or '', re.I),
                       'Include Steam Frame (Experimental) in title and notes')
+          require(len(release['assets'])==len({i['name'] for i in release['assets']}),'Duplicate names')
           assets = {a['name']:a for a in release['assets']}
           def pick(pattern):
               names = [n for n in assets if re.fullmatch(pattern,n)]
@@ -76,7 +82,18 @@ jobs:
                   digest = hashlib.file_digest(src,'sha256').hexdigest()
               require('sha256:'+digest==asset['digest'], 'GitHub digest mismatch')
               return digest
+          approved_pair(assets,apk,frame)
           checks = [download(n)+'  '+n for n in (apk,frame)]
+          import io
+          with zipfile.ZipFile(apk) as outer:
+              require(outer.namelist().count('assets/game.love')==1,'Ambiguous game')
+              payload=outer.read('assets/game.love')
+              require(hashlib.sha256(payload).hexdigest()=='043b4b0a8210dc60a564c856c49157a47b39441945561b2c0c891a78d6d3f98e','Unapproved game')
+              with zipfile.ZipFile(io.BytesIO(payload)) as g:
+                  for k in g.namelist():
+                      require(not re.search(r'(^mods/|^quest-runtime/|/mods/[^/]+/|\\|(^|/)\.\.(/|$))',k,re.I),'Forbidden runtime path')
+                      require(not zipfile.is_zipfile(io.BytesIO(g.read(k))),'Nested archive')
+
           sdk = Path(os.environ['ANDROID_HOME'])/'build-tools'
           tools = sorted(p.parent for p in sdk.glob('*/apksigner'))[-1]
           cert = run(tools/'apksigner','verify','--print-certs',apk)
@@ -85,7 +102,7 @@ jobs:
                   'Unexpected Quest signing certificate')
           pkg = run(tools/'aapt','dump','badging',apk).splitlines()[0]
           build = apk.split('-Quest-')[0].split('-')[-1]
-          require(build.isdigit() and "name='com.theboisclub.pokemonred.gen3lab'" in pkg
+          require(build.isdigit() and "name='com.theboisclub.g1rvr.cleanstarter'" in pkg
                   and "versionCode='"+build+"'" in pkg, 'Wrong Quest package or build')
           print('Quest verified',build)
           with zipfile.ZipFile(frame) as z:
@@ -102,21 +119,9 @@ jobs:
                       'e408a20201ccd2dd39c773b9c6e6e55fc3616031ec9989c160bd0881b3134d8a',
                       'Wrong Frame base kit')
           print('Steam Frame (Experimental) verified',root)
-          if sums in assets:
-              download(sums)
-              require(sorted(Path(sums).read_text().splitlines())==sorted(checks), 'Stale checksums')
-          else:
-              require(mode=='prepare', 'Prepare draft checksums first')
-              Path(sums).write_text('\n'.join(checks)+'\n')
-              uploaded = api(release['upload_url'].split('{')[0]+'?name='+sums,
-                             '-H','Content-Type: text/plain','--input',sums)
-              require(uploaded['digest']=='sha256:'+hashlib.sha256(Path(sums).read_bytes()).hexdigest(),
-                      'Checksum upload mismatch')
-          if mode=='publish':
-              fresh = api(endpoint)
-              for key in ('draft','name','body','tag_name','target_commitish','assets'):
-                  require(fresh[key]==release[key], 'Draft changed during verification')
-              release = api(endpoint,'-X','PATCH','-F','draft=false','-F','prerelease=true')
-              require(not release['draft'] and release['prerelease'], 'Publication failed')
-          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as out:
-              print('### Quest and Steam Frame (Experimental) · '+mode, *checks, sep='\n\n', file=out)
+          require(sums in assets,'Add SHA256SUMS.txt for verification')
+          download(sums)
+          require(sorted(Path(sums).read_text().splitlines())==sorted(checks),'Stale checksums')
+          fresh=api(endpoint)
+          require(fresh['draft'] and fresh['assets']==release['assets'],'Draft changed during inspection')
+          print('Verified draft. No changes made.')
