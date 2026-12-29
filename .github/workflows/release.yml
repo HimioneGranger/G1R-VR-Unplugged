@@ -28,7 +28,11 @@ jobs:
 
           # Pin each reviewed distribution by filename and SHA-256, including SHA256SUMS.txt.
           # Never derive these values from a draft. No prior build qualifies for this release.
-          APPROVED = {}
+          APPROVED = {
+              "FireRed-0.4.21-3374-Quest-Launcher-Clean.apk": "0fa248a376b07f5c203f5d9970c9280e22277e5ea3149a203fef3e0a31a0fa87",
+              "G1R-Frame-Standalone-0.4.21-RC2-Experimental.zip": "8d2e5159f739a12aa42c38b1f4bf5638feaa570ecf11237e14e9ba8412ccbee5",
+              "SHA256SUMS.txt": "f8313261cb9cb0bcb4093905fd331945c83b71905ab91971ac12b5fd4702437b"
+          }
           VERSION = "0.4.21"
           LICENSE = "b369ce45656b3d87453541816fac6982b13e09ea0734ab9cfe61cf3faf5e95ed"
           SUMS = "SHA256SUMS.txt"
@@ -79,6 +83,7 @@ jobs:
               apk="FireRed-0.4.21-1234-Quest-Launcher-Clean.apk"
               frame="G1R-Frame-Standalone-RC2-Experimental.zip"
               pins={n:SHA(n.encode()) for n in (apk,frame,SUMS)}
+              approve(APPROVED,APPROVED)
               approve(pins,pins)
               reject(approve,pins,{})
               for item in pins:
@@ -116,7 +121,7 @@ jobs:
               check(re.findall(r"certificate SHA-256 digest: (\w+)",cert)==["253a30fbc7131d0970800a800a5d77fc49cbc00c8b5e4e9e5dc259854b1c4075"],"Signer")
               pkg=run(tools/"aapt","dump","badging",apk).splitlines()[0]
               build=apk.split("-Quest-")[0].split("-")[-1]
-              check("name='com.theboisclub.g1rvr.cleanstarter'" in pkg and "versionCode='"+build+"'" in pkg,"Quest identity")
+              check("name='com.theboisclub.g1rvr.cleanstarter'" in pkg and "versionName='"+VERSION+"'" in pkg and "versionCode='"+build+"'" in pkg,"Quest identity")
               with zipfile.ZipFile(apk) as z: payload(z,"assets/game.love")
               with zipfile.ZipFile(frame) as z:
                   check(all(n.startswith("G1R-Frame/") for n in z.namelist()),"Frame root")
@@ -125,7 +130,9 @@ jobs:
                   compile(z.read("G1R-Frame/tools/live-steam.py"),"live-steam.py","exec")
                   payload(z,"G1R-Frame/game/launcher.dat")
               fresh=api(base+"/"+str(r["id"]))
-              check(all(fresh[k]==r[k] for k in ("draft","tag_name","target_commitish","name","body","assets")),"Draft changed")
+              def identity(release):
+                  return sorted((a["name"],a["id"],a["digest"],a["size"],a["state"],a["updated_at"]) for a in release["assets"])
+              check(identity(fresh)==identity(r) and all(fresh[k]==r[k] for k in ("draft","tag_name","target_commitish","name","body")),"Draft changed")
               print("Verified standalone draft",tag)
           selftest()
           if os.environ.get("TAG","").strip():inspect(os.environ["TAG"].strip())
