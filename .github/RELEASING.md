@@ -1,17 +1,9 @@
-# Launcher release checklist
+# Standalone release checks
 
-Open [Launcher releases](https://github.com/HimioneGranger/G1R-VR-Unplugged/actions/workflows/release.yml) and select **Run workflow** on `main`. Use **verify** with a blank tag to check the newest public release. Changes to the workflow on main also run this check.
+The workflow has read-only repository access and cannot publish. A blank tag runs the policy tests. A public tag checks the downloaded release. GitHub limits [draft listings](https://docs.github.com/en/rest/releases/releases#list-releases) to users with push access.
 
-## Prepare a new pair
-
-1. Test the signed Quest build and the Frame update. Record hardware results and outstanding tests separately. Back up saves and test upgrades on disposable profiles.
-2. [Create a draft](https://github.com/HimioneGranger/G1R-VR-Unplugged/releases/new) targeting main with a unique new version tag. Include **Steam Frame (Experimental)** in both the title and notes. Document the original 3330 kit requirement and restore instructions.
-3. Attach only the tested APK and update ZIP. Use the naming patterns below, adjusting the version and build numbers. An unchanged package can be reused with its original filename. Keep keys, ROMs, saves and diagnostic builds out of releases.
-
-   - `FireRed-0.9.1-3368-Quest-Launcher-RC2.apk`
-   - `FRLG-Frame-3330-Launcher-RC2.1-Experimental.zip`
-
-4. Save the draft. Run **prepare** with the exact tag. Compare both SHA-256 values in the job summary with the original local files. If you replace either attachment, remove the stale SHA256SUMS.txt from the draft and prepare again.
-5. Review the draft and test results. Run **publish** with that tag to recheck and publish as a prerelease. Keep the draft unchanged while the run is active. Check the public downloads and update the README for the new versions.
-
-The workflow checks prebuilt files. It does not compile, sign, install or execute either launcher. Keep the original release available for recovery. For Frame use the installed update's restore command before switching versions. Never uninstall Quest to force a downgrade.
+1. Build from the latest reviewed upstream version. Record permission for launcher redistribution, retain notices and attribution, and review the platform sources. Test with isolated profiles and state any hardware limitations.
+2. Inspect both packages recursively. Reject bundled mods, alternate runtime roots, private builds, game files, saves and credentials. Verify Quest identity, signer and build number, plus the standalone Frame runtime and Steam setup.
+3. Pin the reviewed filenames and SHA-256 values for the APK, standalone ZIP and SHA256SUMS.txt in the workflow. Review the engine version and license hash. Never derive approvals from uploaded assets.
+4. Create a new draft targeting main. Mark Steam Frame (Experimental) in the title and body. Never reuse the withdrawn release. From an authorized local session, download and verify all three draft assets against their approved bytes. Recheck the draft immediately before publishing.
+5. After publishing, run [Launcher safety checks](https://github.com/HimioneGranger/G1R-VR-Unplugged/actions/workflows/release.yml) on main with the exact public tag. Verify public download access and the published checksum list.
