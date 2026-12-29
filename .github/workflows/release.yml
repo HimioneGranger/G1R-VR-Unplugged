@@ -23,105 +23,109 @@ jobs:
           TAG: ${{ inputs.tag }}
         shell: python
         run: |
-          import hashlib, json, os, re, subprocess, zipfile
+          import hashlib, io, json, os, re, subprocess, zipfile
           from pathlib import Path
-          def require(ok, message):
-              if not ok:
-                  raise SystemExit(message)
-          def run(*args):
-              return subprocess.check_output(args, text=True)
-          base = 'repos/' + os.environ['GITHUB_REPOSITORY'] + '/releases'
-          def api(path, *args):
-              return json.loads(run('gh', 'api', path, *args))
-          def approved_pair(assets,apk,frame):
-              approved = {'FireRed-0.9.1-3373-Quest-Launcher-Clean.apk': 'c14c315f870fbf4a9a66e4c95f62ddead160e1749968b0bde914c0cc4b17be54', 'FRLG-Frame-3330-Launcher-RC2.1-Experimental.zip': '510ec2d9403d34b65cf769b7d7dd12fec74f169d40072442e86602d7a089eb62'}
-              require(set(approved)=={apk,frame}, 'Unapproved launcher build')
-              for name,h in approved.items():
-                  require(assets[name]['digest']=='sha256:'+h,'Unapproved package bytes')
-          def expect_denied(checker,*args):
-              try: checker(*args)
-              except SystemExit: return
-              raise RuntimeError('Unsafe candidate accepted')
-          apk,frame='FireRed-0.9.1-3373-Quest-Launcher-Clean.apk','FRLG-Frame-3330-Launcher-RC2.1-Experimental.zip'
-          def sample(h):
-              return {apk:{'digest':'sha256:'+h},frame:{'digest':'sha256:'+'510ec2d9403d34b65cf769b7d7dd12fec74f169d40072442e86602d7a089eb62'}}
-          approved_pair(sample('c14c315f870fbf4a9a66e4c95f62ddead160e1749968b0bde914c0cc4b17be54'),apk,frame)
-          for blocked in ['4a88da70c2532305f5b85270b07b15199ee26f4f47ed01bbef8dc6336c6f4520','520590f590f6621e8302f6168ade6a1b4fb5be966f4d26fdb93ef3af76a054fc','0'*64]:
-              expect_denied(approved_pair,sample(blocked),apk,frame)
-          expect_denied(approved_pair,{},'different.apk',frame)
-          print('Allowlist self-tests passed. This workflow cannot upload or publish.')
-          tag=os.environ.get('TAG','').strip()
-          if not tag: raise SystemExit(0)
-          releases = api(base + '?per_page=100')
-          matches = [r for r in releases if (r['tag_name']==tag if tag else not r['draft'])]
-          require(matches and (not tag or len(matches)==1), 'Missing or ambiguous release')
-          release = matches[0]
-          endpoint = base + '/' + str(release['id'])
-          draft = release['draft']
-          require(draft and release['id']!=493531013,'Only new drafts can be checked')
-          require(not draft or release['target_commitish']=='main', 'Target main')
-          for field in ('name','body'):
-              require(re.search(r'Steam Frame[^\n]{0,25}Experimental', release[field] or '', re.I),
-                      'Include Steam Frame (Experimental) in title and notes')
-          require(len(release['assets'])==len({i['name'] for i in release['assets']}),'Duplicate names')
-          assets = {a['name']:a for a in release['assets']}
-          def pick(pattern):
-              names = [n for n in assets if re.fullmatch(pattern,n)]
-              require(len(names)==1, 'Expected one file matching '+pattern)
-              return names[0]
-          apk = pick(r'FireRed-[\w.-]+-Quest-Launcher[\w.-]*\.apk')
-          frame = pick(r'FRLG-Frame-3330-Launcher[\w.-]*-Experimental\.zip')
-          sums = 'SHA256SUMS.txt'
-          require(set(assets) <= {apk,frame,sums}, 'Unexpected attachment')
-          def download(name):
-              asset = assets[name]
-              with open(name,'xb') as out:
-                  subprocess.run(['gh','api',base+'/assets/'+str(asset['id']),'-H',
-                                  'Accept: application/octet-stream'],stdout=out,check=True)
-              with open(name,'rb') as src:
-                  digest = hashlib.file_digest(src,'sha256').hexdigest()
-              require('sha256:'+digest==asset['digest'], 'GitHub digest mismatch')
-              return digest
-          approved_pair(assets,apk,frame)
-          checks = [download(n)+'  '+n for n in (apk,frame)]
-          import io
-          with zipfile.ZipFile(apk) as outer:
-              require(outer.namelist().count('assets/game.love')==1,'Ambiguous game')
-              payload=outer.read('assets/game.love')
-              require(hashlib.sha256(payload).hexdigest()=='043b4b0a8210dc60a564c856c49157a47b39441945561b2c0c891a78d6d3f98e','Unapproved game')
-              with zipfile.ZipFile(io.BytesIO(payload)) as g:
-                  for k in g.namelist():
-                      require(not re.search(r'(^mods/|^quest-runtime/|/mods/[^/]+/|\\|(^|/)\.\.(/|$))',k,re.I),'Forbidden runtime path')
-                      require(not zipfile.is_zipfile(io.BytesIO(g.read(k))),'Nested archive')
 
-          sdk = Path(os.environ['ANDROID_HOME'])/'build-tools'
-          tools = sorted(p.parent for p in sdk.glob('*/apksigner'))[-1]
-          cert = run(tools/'apksigner','verify','--print-certs',apk)
-          require(re.findall(r'certificate SHA-256 digest: (\w+)', cert)==
-                  ['253a30fbc7131d0970800a800a5d77fc49cbc00c8b5e4e9e5dc259854b1c4075'],
-                  'Unexpected Quest signing certificate')
-          pkg = run(tools/'aapt','dump','badging',apk).splitlines()[0]
-          build = apk.split('-Quest-')[0].split('-')[-1]
-          require(build.isdigit() and "name='com.theboisclub.g1rvr.cleanstarter'" in pkg
-                  and "versionCode='"+build+"'" in pkg, 'Wrong Quest package or build')
-          print('Quest verified',build)
-          with zipfile.ZipFile(frame) as z:
+          # Pin each reviewed distribution by filename and SHA-256, including SHA256SUMS.txt.
+          # Never derive these values from a draft. No prior build qualifies for this release.
+          APPROVED = {}
+          VERSION = "0.4.21"
+          LICENSE = "b369ce45656b3d87453541816fac6982b13e09ea0734ab9cfe61cf3faf5e95ed"
+          SUMS = "SHA256SUMS.txt"
+          SHA = lambda data: hashlib.sha256(data).hexdigest()
+          def check(ok, why):
+              if not ok:
+                  raise ValueError(why)
+          def paths(z):
               names = z.namelist()
-              root = names[0].split('/')[0]
-              require(re.fullmatch(r'Launcher[A-Za-z0-9.-]*',root) and len(set(names))==len(names)
-                      and all(n.startswith(root+'/') and '..' not in n.split('/') and '\\' not in n
-                              for n in names), 'Invalid ZIP paths')
-              require(sum(i.file_size for i in z.infolist()) < 100*1024**2, 'Expected a small update')
-              require(z.testzip() is None, 'ZIP CRC failed')
-              compile(z.read(root+'/update.py'),'update.py','exec')
-              plan = json.loads(z.read(root+'/plan.json'))
-              require(plan['required']['game/official.dat'] ==
-                      'e408a20201ccd2dd39c773b9c6e6e55fc3616031ec9989c160bd0881b3134d8a',
-                      'Wrong Frame base kit')
-          print('Steam Frame (Experimental) verified',root)
-          require(sums in assets,'Add SHA256SUMS.txt for verification')
-          download(sums)
-          require(sorted(Path(sums).read_text().splitlines())==sorted(checks),'Stale checksums')
-          fresh=api(endpoint)
-          require(fresh['draft'] and fresh['assets']==release['assets'],'Draft changed during inspection')
-          print('Verified draft. No changes made.')
+              check(len(names) == len({n.casefold() for n in names}), "Duplicate paths")
+              for n in names:
+                  check(not set(n.split("/")) & {"", ".", ".."} and not re.search(r"[:\\]|(^|/)(quest-runtime|saves|mod_storage|roms|identities|\.git)(/|$)|\.(sav|gb|gba|gbc|nds|srm|pem|jks|key|keystore|env|7z|rar|gz|tar|apk|zip)$",n,re.I), "Unsafe path "+n)
+                  if "mods/" in n.lower():
+                      check(re.fullmatch(r"src/mods/\w+\.lua",n), "Bundled mod")
+              check(z.testzip() is None, "CRC error")
+          def payload(z, member):
+              paths(z)
+              for n in z.namelist():
+                  if n != member:
+                      check(not zipfile.is_zipfile(io.BytesIO(z.read(n))),"Extra archive")
+              with zipfile.ZipFile(io.BytesIO(z.read(member))) as g:
+                  paths(g)
+                  for n in g.namelist():
+                      check(not zipfile.is_zipfile(io.BytesIO(g.read(n))),"Nested archive")
+                  version = re.search(rb'(?m)^\s*engine\s*=\s*"([^"]+)"',g.read("src/core/Version.lua"))
+                  check(version and version[1].decode()==VERSION, "Stale G1R engine")
+                  check(SHA(g.read("LICENSE.MD"))==LICENSE, "Missing or changed license")
+                  for n in ("main.lua","conf.lua"):
+                      check(n in g.namelist(), "Missing bootstrap")
+          def layout(names):
+              def pick(pattern):
+                  matches=[n for n in names if re.fullmatch(pattern,n)]
+                  check(len(matches)==1,"Expected exactly one "+pattern)
+                  return matches[0]
+              apk=pick(r"FireRed-[\w.-]+-\d+-Quest-Launcher[\w.-]*\.apk")
+              frame=pick(r"G1R-Frame-Standalone-[\w.-]+-Experimental\.zip")
+              check(set(names)=={apk,frame,SUMS},"Unexpected or missing attachment")
+              return apk,frame
+          def approve(digests,pins):
+              pair=layout(digests)
+              check(digests==pins and all(re.fullmatch("[0-9a-f]{64}",h) for h in pins.values()),"No matching reviewed standalone release")
+              return pair
+          def reject(fn,*args):
+              try: fn(*args)
+              except ValueError: return
+              raise RuntimeError("Unsafe input accepted")
+          def selftest():
+              apk="FireRed-0.4.21-1234-Quest-Launcher-Clean.apk"
+              frame="G1R-Frame-Standalone-RC2-Experimental.zip"
+              pins={n:SHA(n.encode()) for n in (apk,frame,SUMS)}
+              approve(pins,pins)
+              reject(approve,pins,{})
+              for item in pins:
+                  reject(approve,{**pins,item:"0"*64},pins)
+              reject(layout,[apk,frame,SUMS,"extra"])
+              reject(layout,[apk,"FRLG-Frame-3330-Launcher-RC2.1-Experimental.zip",SUMS])
+              for n in ("mods/test.lua","quest-runtime/q85/mods/test.lua","quest-runtime/kanto-q85/mods/test.lua","../hidden","x.sav","x.gba"):
+                  with zipfile.ZipFile(io.BytesIO(),"w") as z:
+                      z.writestr(n,b"")
+                      reject(paths,z)
+              print("Standalone policy tests passed. No upload or publish permissions.")
+          def run(*args):
+              return subprocess.check_output(args,text=True)
+          def inspect(tag):
+              base="repos/"+os.environ["GITHUB_REPOSITORY"]+"/releases"
+              def api(path):return json.loads(run("gh","api",path))
+              matches=[r for r in api(base+"?per_page=100") if r["tag_name"]==tag]
+              check(len(matches)==1,"Missing or ambiguous draft")
+              r=matches[0]
+              check(r["draft"] and r["id"]!=493531013 and r["target_commitish"]=="main","New main draft only")
+              for field in ("name","body"):
+                  check(re.search(r"Steam Frame[^\n]{0,25}Experimental",r[field] or "",re.I),"Mark Steam Frame experimental")
+              assets={a["name"]:a for a in r["assets"]}
+              check(len(assets)==len(r["assets"]),"Duplicate names")
+              apk,frame=approve({n:(a["digest"] or "").removeprefix("sha256:") for n,a in assets.items()},APPROVED)
+              check(run("gh","api","repos/bryanthaboi/gen1recomp/releases/latest","--jq",".tag_name").strip()=="v"+VERSION,"Review newer upstream release")
+              for n,a in assets.items():
+                  with open(n,"xb") as f:
+                      subprocess.run(["gh","api",base+"/assets/"+str(a["id"]),"-H","Accept: application/octet-stream"],stdout=f,check=True)
+                  check(SHA(Path(n).read_bytes())==APPROVED[n],"Digest mismatch")
+              check(sorted(Path(SUMS).read_text().splitlines())==sorted(APPROVED[n]+"  "+n for n in (apk,frame)),"Stale sums")
+              sdk=Path(os.environ["ANDROID_HOME"])/"build-tools"
+              tools=sorted(p.parent for p in sdk.glob("*/apksigner"))[-1]
+              cert=run(tools/"apksigner","verify","--print-certs",apk)
+              check(re.findall(r"certificate SHA-256 digest: (\w+)",cert)==["253a30fbc7131d0970800a800a5d77fc49cbc00c8b5e4e9e5dc259854b1c4075"],"Signer")
+              pkg=run(tools/"aapt","dump","badging",apk).splitlines()[0]
+              build=apk.split("-Quest-")[0].split("-")[-1]
+              check("name='com.theboisclub.g1rvr.cleanstarter'" in pkg and "versionCode='"+build+"'" in pkg,"Quest identity")
+              with zipfile.ZipFile(apk) as z: payload(z,"assets/game.love")
+              with zipfile.ZipFile(frame) as z:
+                  check(all(n.startswith("G1R-Frame/") for n in z.namelist()),"Frame root")
+                  for n in ("runtime/bin/love","xrbridge.so","INSTALL-TO-STEAM.sh","game/main.lua","game/conf.lua"):
+                      z.getinfo("G1R-Frame/"+n)
+                  compile(z.read("G1R-Frame/tools/live-steam.py"),"live-steam.py","exec")
+                  payload(z,"G1R-Frame/game/launcher.dat")
+              fresh=api(base+"/"+str(r["id"]))
+              check(all(fresh[k]==r[k] for k in ("draft","tag_name","target_commitish","name","body","assets")),"Draft changed")
+              print("Verified standalone draft",tag)
+          selftest()
+          if os.environ.get("TAG","").strip():inspect(os.environ["TAG"].strip())
