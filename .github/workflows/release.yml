@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Exact draft tag to inspect (blank runs rejection tests only)
+        description: Exact public release tag to inspect (blank runs rejection tests only)
         type: string
         required: false
 permissions:
@@ -17,7 +17,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - name: Check allowlist and optionally inspect a draft without publishing
+      - name: Check approved standalone files without uploading or publishing
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -94,22 +94,23 @@ jobs:
                   with zipfile.ZipFile(io.BytesIO(),"w") as z:
                       z.writestr(n,b"")
                       reject(paths,z)
-              print("Standalone policy tests passed. No upload or publish permissions.")
+              print("Standalone policy tests passed. Checks only. No upload or publish operations.")
           def run(*args):
               return subprocess.check_output(args,text=True)
           def inspect(tag):
               base="repos/"+os.environ["GITHUB_REPOSITORY"]+"/releases"
               def api(path):return json.loads(run("gh","api",path))
               matches=[r for r in api(base+"?per_page=100") if r["tag_name"]==tag]
-              check(len(matches)==1,"Missing or ambiguous draft")
+              check(len(matches)==1,"Missing or ambiguous public release")
               r=matches[0]
-              check(r["draft"] and r["id"]!=493531013 and r["target_commitish"]=="main","New main draft only")
+              check(not r["draft"] and r["id"]!=493531013 and r["target_commitish"]=="main","Public main release only")
               for field in ("name","body"):
                   check(re.search(r"Steam Frame[^\n]{0,25}Experimental",r[field] or "",re.I),"Mark Steam Frame experimental")
               assets={a["name"]:a for a in r["assets"]}
               check(len(assets)==len(r["assets"]),"Duplicate names")
               apk,frame=approve({n:(a["digest"] or "").removeprefix("sha256:") for n,a in assets.items()},APPROVED)
-              check(run("gh","api","repos/bryanthaboi/gen1recomp/releases/latest","--jq",".tag_name").strip()=="v"+VERSION,"Review newer upstream release")
+              upstream=subprocess.check_output(["curl","-fsSL","https://api.github.com/repos/bryanthaboi/gen1recomp/releases/latest"])
+              check(json.loads(upstream)["tag_name"]=="v"+VERSION,"Review newer upstream release")
               for n,a in assets.items():
                   with open(n,"xb") as f:
                       subprocess.run(["gh","api",base+"/assets/"+str(a["id"]),"-H","Accept: application/octet-stream"],stdout=f,check=True)
@@ -132,7 +133,7 @@ jobs:
               fresh=api(base+"/"+str(r["id"]))
               def identity(release):
                   return sorted((a["name"],a["id"],a["digest"],a["size"],a["state"],a["updated_at"]) for a in release["assets"])
-              check(identity(fresh)==identity(r) and all(fresh[k]==r[k] for k in ("draft","tag_name","target_commitish","name","body")),"Draft changed")
-              print("Verified standalone draft",tag)
+              check(identity(fresh)==identity(r) and all(fresh[k]==r[k] for k in ("draft","tag_name","target_commitish","name","body")),"Release changed")
+              print("Verified public standalone release",tag)
           selftest()
           if os.environ.get("TAG","").strip():inspect(os.environ["TAG"].strip())
