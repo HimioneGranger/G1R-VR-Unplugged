@@ -29,24 +29,33 @@ jobs:
           # Pin each reviewed distribution by filename and SHA-256, including SHA256SUMS.txt.
           # Never derive these values from a draft. No prior build qualifies for this release.
           APPROVED = {
-              "FireRed-0.4.21-3374-Quest-Launcher-Clean.apk": "0fa248a376b07f5c203f5d9970c9280e22277e5ea3149a203fef3e0a31a0fa87",
-              "G1R-Frame-Standalone-0.4.21-RC2-Experimental.zip": "8d2e5159f739a12aa42c38b1f4bf5638feaa570ecf11237e14e9ba8412ccbee5",
-              "SHA256SUMS.txt": "f8313261cb9cb0bcb4093905fd331945c83b71905ab91971ac12b5fd4702437b"
+              "FireRed-0.4.25-3375-Quest-Launcher-Clean.apk": "4e4e0523f6bad34029f1e9c55b135ee9b217499287f7ba9228d20472e154e804",
+              "G1R-Frame-Standalone-0.4.25-RC3-Experimental.zip": "e2b709273b5f91242c25a07b701056da6fec9b7f9e8bfb33907a38203faf6281",
+              "SHA256SUMS.txt": "d0f581259eed11ea264b5af748dec5b36ea4e19f26d37f3673ae18e826764a26"
           }
-          VERSION = "0.4.21"
+          VERSION = "0.4.25"
           LICENSE = "b369ce45656b3d87453541816fac6982b13e09ea0734ab9cfe61cf3faf5e95ed"
           SUMS = "SHA256SUMS.txt"
           SHA = lambda data: hashlib.sha256(data).hexdigest()
           def check(ok, why):
               if not ok:
                   raise ValueError(why)
-          def paths(z):
+          DS_API = {
+              "src/mods/gen4/Battle.lua": "668ee671042851cdadea488929cd07b0ed4cc395edb900414c4252ac3a99a08c",
+              "src/mods/gen4/Content.lua": "b356f3fc3c9a19b1498a2d86cac6bf88abcb9740fb54abd3c3c39d8d253b86a6",
+              "src/mods/gen4/Ids.lua": "13fb6c2a52fb926fcaa387355b84c979c566c3868da9887e1baf700adbbdfc9e",
+              "src/mods/gen4/MapNames.lua": "7ab9e6c719ca1a739b677955ce6ae97ba64a7500250a6927139b3f76334f14ba",
+              "src/mods/gen4/Records.lua": "8669ced902f8db96a7812cc8e9bdf507621a0daa075131a88dad06a8f7ff8012",
+              "src/mods/gen5/Battle.lua": "097108e3a1a320595c31d4996c1f7ce5e825b1dce3972c2bf2c40fc3f357adcd",
+              "src/mods/gen5/Content.lua": "0cf84a1c16a9a40c4547a3f2e6de3023cf9531f75b35628e9e6ca6142f27ece7"
+          }
+          def paths(z, host=False):
               names = z.namelist()
               check(len(names) == len({n.casefold() for n in names}), "Duplicate paths")
               for n in names:
                   check(not set(n.split("/")) & {"", ".", ".."} and not re.search(r"[:\\]|(^|/)(quest-runtime|saves|mod_storage|roms|identities|\.git)(/|$)|\.(sav|gb|gba|gbc|nds|srm|pem|jks|key|keystore|env|7z|rar|gz|tar|apk|zip)$",n,re.I), "Unsafe path "+n)
                   if "mods/" in n.lower():
-                      check(re.fullmatch(r"src/mods/\w+\.lua",n), "Bundled mod")
+                      check(host and (re.fullmatch(r"src/mods/\w+\.lua",n) or (n in DS_API and SHA(z.read(n))==DS_API[n])), "Bundled mod")
               check(z.testzip() is None, "CRC error")
           def payload(z, member):
               paths(z)
@@ -54,7 +63,8 @@ jobs:
                   if n != member:
                       check(not zipfile.is_zipfile(io.BytesIO(z.read(n))),"Extra archive")
               with zipfile.ZipFile(io.BytesIO(z.read(member))) as g:
-                  paths(g)
+                  paths(g, True)
+                  check(set(DS_API)<=set(g.namelist()),"Missing DS support")
                   for n in g.namelist():
                       check(not zipfile.is_zipfile(io.BytesIO(g.read(n))),"Nested archive")
                   version = re.search(rb'(?m)^\s*engine\s*=\s*"([^"]+)"',g.read("src/core/Version.lua"))
@@ -80,8 +90,8 @@ jobs:
               except ValueError: return
               raise RuntimeError("Unsafe input accepted")
           def selftest():
-              apk="FireRed-0.4.21-1234-Quest-Launcher-Clean.apk"
-              frame="G1R-Frame-Standalone-RC2-Experimental.zip"
+              apk="FireRed-0.4.25-1234-Quest-Launcher-Clean.apk"
+              frame="G1R-Frame-Standalone-RC3-Experimental.zip"
               pins={n:SHA(n.encode()) for n in (apk,frame,SUMS)}
               approve(APPROVED,APPROVED)
               approve(pins,pins)
@@ -89,11 +99,14 @@ jobs:
               for item in pins:
                   reject(approve,{**pins,item:"0"*64},pins)
               reject(layout,[apk,frame,SUMS,"extra"])
-              reject(layout,[apk,"FRLG-Frame-3330-Launcher-RC2.1-Experimental.zip",SUMS])
+              reject(layout,[apk,"FRLG-Frame-3330-Launcher-RC3.1-Experimental.zip",SUMS])
               for n in ("mods/test.lua","quest-runtime/q85/mods/test.lua","quest-runtime/kanto-q85/mods/test.lua","../hidden","x.sav","x.gba"):
                   with zipfile.ZipFile(io.BytesIO(),"w") as z:
                       z.writestr(n,b"")
                       reject(paths,z)
+              with zipfile.ZipFile(io.BytesIO(),"w") as z:
+                  z.writestr("src/mods/gen4/Battle.lua",b"changed")
+                  reject(paths,z,True)
               print("Standalone policy tests passed. Checks only. No upload or publish operations.")
           def run(*args):
               return subprocess.check_output(args,text=True)
