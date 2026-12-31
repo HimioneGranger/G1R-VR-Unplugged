@@ -29,11 +29,11 @@ jobs:
           # Pin each reviewed distribution by filename and SHA-256, including SHA256SUMS.txt.
           # Never derive these values from a draft. No prior build qualifies for this release.
           APPROVED = {
-              "FireRed-0.4.27-3376-Quest-Launcher-Clean.apk": "de7bd7f86edc1db50ef701b0cb9d50dad6905e5af5c372d0f4dfbc6d751a7e7b",
-              "G1R-Frame-Standalone-0.4.27-RC4-Experimental.zip": "80ff22767004c85b51494c788cfd1fd558d54c5f62c2011926e1eaf2f24b6b47",
-              "SHA256SUMS.txt": "c70380f442ba98d19e169111ecbeb552a09927f8ccabfe2721953808c66a1c5c"
+              "FireRed-0.4.31-3377-Quest-Launcher-Clean.apk": "16758321c94a6c92c1fae90220781c1b318170035b27c12df6520e46113493ed",
+              "G1R-Frame-Standalone-0.4.31-RC5-Experimental.zip": "5e3a9d5fbf970abd81f85b601eb013cedf77207bf7523edee25b1f86bbb5a624",
+              "SHA256SUMS.txt": "eb46d188e7a640bc0ae7f1d96b4a4e27efdc823af8c21c522c26abc7c5898cec"
           }
-          VERSION = "0.4.27"
+          VERSION = "0.4.31"
           LICENSE = "b369ce45656b3d87453541816fac6982b13e09ea0734ab9cfe61cf3faf5e95ed"
           SUMS = "SHA256SUMS.txt"
           SHA = lambda data: hashlib.sha256(data).hexdigest()
@@ -42,12 +42,12 @@ jobs:
                   raise ValueError(why)
           DS_API = {
               "src/mods/gen4/Battle.lua": "668ee671042851cdadea488929cd07b0ed4cc395edb900414c4252ac3a99a08c",
-              "src/mods/gen4/Content.lua": "daf4aa177e242247106e175245bc81522735e6f5c535360fe6eb1fa37803a858",
+              "src/mods/gen4/Content.lua": "6f2a736150a070a3f7bd2d6c3268a84f62c945cdf16e879c1b3be80900188b45",
               "src/mods/gen4/Ids.lua": "98e7374754b8fd03e5e2d3c6f5daf6842ac0a61ab4be329ca3ea1e378a315686",
               "src/mods/gen4/MapNames.lua": "7ab9e6c719ca1a739b677955ce6ae97ba64a7500250a6927139b3f76334f14ba",
-              "src/mods/gen4/Records.lua": "8669ced902f8db96a7812cc8e9bdf507621a0daa075131a88dad06a8f7ff8012",
+              "src/mods/gen4/Records.lua": "3516f4c927dcad4d33c086a210ee3ec35a3e904d20248df14f27631fc4871ae9",
               "src/mods/gen5/Battle.lua": "097108e3a1a320595c31d4996c1f7ce5e825b1dce3972c2bf2c40fc3f357adcd",
-              "src/mods/gen5/Content.lua": "0cf84a1c16a9a40c4547a3f2e6de3023cf9531f75b35628e9e6ca6142f27ece7"
+              "src/mods/gen5/Content.lua": "719f8b76c1fb1a6e31bf2bc290949d6cbcdb55872f3f4116ae1174829306bd6c"
           }
           def paths(z, host=False):
               names = z.namelist()
@@ -90,8 +90,8 @@ jobs:
               except ValueError: return
               raise RuntimeError("Unsafe input accepted")
           def selftest():
-              apk="FireRed-0.4.27-1234-Quest-Launcher-Clean.apk"
-              frame="G1R-Frame-Standalone-RC4-Experimental.zip"
+              apk="FireRed-0.4.31-1234-Quest-Launcher-Clean.apk"
+              frame="G1R-Frame-Standalone-RC5-Experimental.zip"
               pins={n:SHA(n.encode()) for n in (apk,frame,SUMS)}
               approve(APPROVED,APPROVED)
               approve(pins,pins)
@@ -99,7 +99,7 @@ jobs:
               for item in pins:
                   reject(approve,{**pins,item:"0"*64},pins)
               reject(layout,[apk,frame,SUMS,"extra"])
-              reject(layout,[apk,"FRLG-Frame-3330-Launcher-RC4.1-Experimental.zip",SUMS])
+              reject(layout,[apk,"FRLG-Frame-3330-Launcher-RC5.1-Experimental.zip",SUMS])
               for n in ("mods/test.lua","quest-runtime/q85/mods/test.lua","quest-runtime/kanto-q85/mods/test.lua","../hidden","x.sav","x.gba"):
                   with zipfile.ZipFile(io.BytesIO(),"w") as z:
                       z.writestr(n,b"")
